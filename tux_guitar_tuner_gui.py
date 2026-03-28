@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.4.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.5.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -35,11 +35,12 @@ BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
 BLOCK         = 2048        # Samples pro Callback-Block
 HISTORY       = 16          # Blöcke akkumulieren → ~0.7 s @ 48 kHz
 SILENCE_THR      = 0.001    # RMS-Schwelle für Pitch-Erkennung
-BEEP_MIN_RMS     = 0.006    # Mindest-RMS für Beep (echtes Gitarrensignal ≥ 0.006)
+BEEP_MIN_RMS     = 0.005    # Mindest-RMS beim Beep (Saite noch klingend)
+BEEP_ATTACK_THR  = 0.015    # Peak-RMS bei Notenbeginn — echter Anschlag nötig
+                            # Gezupfte Saite: Peak 0.02–0.05 → Beep OK
+                            # Körper-Klopfen → Resonanz: Peak ~0.005–0.010 → kein Beep
 BEEP_COOLDOWN    = 3.0      # Sekunden zwischen zwei Beeps
-BEEP_MIN_FRAMES  = 25       # Frames konstant IN TUNE bevor Beep auslöst (25×80ms=2s)
-                            # Klopfen → Resonanz klingt <2s ab → kein Beep
-                            # Gitarrensaite klingt 3-5s nach → Beep normal
+BEEP_MIN_FRAMES  = 25       # Frames konstant IN TUNE (25×80ms=2s Haltedauer)
 
 # ── Tuning data ───────────────────────────────────────────────────────────────
 TUNINGS = [
@@ -85,6 +86,7 @@ class TuxTunerGUI:
         self._was_in_tune     = False
         self._intune_frames   = 0
         self._last_beep_time  = 0.0
+        self._note_peak_rms   = 0.0   # Peak-RMS seit Notenbeginn
         self._needle_id       = None
         self._str_btns    = []
         self._ref_wgts    = []
@@ -223,7 +225,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.4.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.5.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -488,6 +490,9 @@ class TuxTunerGUI:
             self._lbl_rms.config(text=f"RMS {rms:.5f}", fg="#444444")
 
             if hz is not None:
+                # Peak-RMS seit Notenbeginn mitverfolgen
+                self._note_peak_rms = max(self._note_peak_rms, rms)
+
                 closest = min(self._cur_tuning,
                               key=lambda s: abs(1200 * math.log2(hz / s[2])))
                 num, note, target = closest
@@ -510,6 +515,7 @@ class TuxTunerGUI:
                     if not self._was_in_tune and self._intune_frames >= BEEP_MIN_FRAMES:
                         now = time.time()
                         if (rms >= BEEP_MIN_RMS and
+                                self._note_peak_rms >= BEEP_ATTACK_THR and
                                 now - self._last_beep_time >= BEEP_COOLDOWN):
                             self._last_beep_time = now
                             self._trigger_beep()
@@ -528,6 +534,7 @@ class TuxTunerGUI:
             else:
                 self._was_in_tune   = False
                 self._intune_frames = 0
+                self._note_peak_rms = 0.0   # Note vorbei → Peak zurücksetzen
                 self._lbl_hz.config(text="Saite spielen…", fg="#555555")
                 self._lbl_result.config(text="", fg="#555555")
                 self._draw_needle(None)
