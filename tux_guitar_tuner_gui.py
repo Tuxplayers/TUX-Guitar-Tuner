@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.5.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.6.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -225,7 +225,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.5.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.6.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -394,7 +394,8 @@ class TuxTunerGUI:
         try:
             dev_info = sd.query_devices(dev_idx)
             self._sample_rate = int(dev_info["default_samplerate"])
-            self._n_ch = min(int(dev_info["max_input_channels"]), 36)
+            # Nur 2 Kanäle öffnen: sauber im PipeWire-Graph, kein Kabelwald
+            self._n_ch = min(int(dev_info["max_input_channels"]), 2)
             self._ring = np.zeros(BLOCK * HISTORY, dtype="float32")
             self._stream_in = sd.InputStream(
                 device=dev_idx,
@@ -406,7 +407,7 @@ class TuxTunerGUI:
             )
             self._stream_in.start()
             self._lbl_mic.config(
-                text=f"● {dev_info['name'][:24]}  ({self._sample_rate} Hz, {self._n_ch}ch)",
+                text=f"● {dev_info['name'][:24]}  ({self._sample_rate} Hz, {self._n_ch}ch / AUX0-1)",
                 fg="#00ff00"
             )
         except Exception as e:
