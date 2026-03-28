@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v7.0.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v7.0.1 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -223,13 +223,30 @@ class TuxTunerGUI:
 
     # ── Tab 2: Info ───────────────────────────────────────────────────────────
     def _build_info_tab(self, parent):
-        # Scrollbarer Inhalt
-        canvas = tk.Canvas(parent, bg="#1a1a1a", highlightthickness=0)
-        canvas.pack(fill="both", expand=True)
+        # Scrollbarer Inhalt mit Scrollbar + Mausrad
+        wrap = tk.Frame(parent, bg="#1a1a1a")
+        wrap.pack(fill="both", expand=True)
+        canvas = tk.Canvas(wrap, bg="#1a1a1a", highlightthickness=0)
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
         inner = tk.Frame(canvas, bg="#1a1a1a")
-        canvas.create_window((0, 0), window=inner, anchor="nw", width=415)
-        inner.bind("<Configure>",
-                   lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def _on_inner(e):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+        def _on_canvas(e):
+            canvas.itemconfig(win_id, width=e.width)
+        def _scroll(e):
+            canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
+        inner.bind("<Configure>", _on_inner)
+        canvas.bind("<Configure>", _on_canvas)
+        canvas.bind("<MouseWheel>", _scroll)
+        # Linux: Button-4/5
+        for w in (canvas, inner):
+            w.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
+            w.bind("<Button-5>", lambda e: canvas.yview_scroll( 1, "units"))
 
         def row(txt, fg="#cccccc", font=("Arial", 10), pady=1):
             tk.Label(inner, text=txt, fg=fg, bg="#1a1a1a",
