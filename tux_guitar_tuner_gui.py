@@ -72,6 +72,7 @@ class TuxTunerGUI:
         self._str_btns   = []
         self._ref_wgts   = []
         self._panel_ok   = False   # True wenn Tuner-Panel aufgebaut
+        self._device_idx = None    # None = PipeWire-Default
 
         self._load_images()
         self._build_footer()       # footer zuerst → side=bottom sichert Position
@@ -158,6 +159,28 @@ class TuxTunerGUI:
         mic_col = "#00ff00" if SD_AVAILABLE else "#ff4444"
         tk.Label(parent, text=mic_txt, fg=mic_col, bg="#1a1a1a",
                  font=("Arial", 8)).pack(pady=(0, 4))
+
+        # Geräte-Auswahl Dropdown
+        if SD_AVAILABLE:
+            self._input_devs = self._get_input_devices()
+            dev_names = [d[1] for d in self._input_devs]
+            self._dev_var = tk.StringVar(value=dev_names[0] if dev_names else "—")
+
+            dev_frame = tk.Frame(parent, bg="#1a1a1a")
+            dev_frame.pack(fill="x", padx=16, pady=(0, 6))
+            tk.Label(dev_frame, text="🎙", bg="#1a1a1a", fg="#aaaaaa",
+                     font=("Arial", 9)).pack(side="left")
+            dev_menu = ttk.Combobox(dev_frame, textvariable=self._dev_var,
+                                    values=dev_names, state="readonly", width=28,
+                                    font=("Arial", 8))
+            dev_menu.pack(side="left", padx=(4, 0))
+            dev_menu.bind("<<ComboboxSelected>>", self._on_device_change)
+            # PreSonus automatisch vorwählen wenn vorhanden
+            for i, (idx, name) in enumerate(self._input_devs):
+                if "1824" in name or "Studio" in name:
+                    self._dev_var.set(name)
+                    self._device_idx = idx
+                    break
 
         tk.Label(parent, text="Tuning wählen — dann Saite antippen:",
                  fg="#aaaaaa", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(0, 6))
@@ -353,12 +376,37 @@ class TuxTunerGUI:
         self._lbl_hz.config(text="Spiele die Saite…", fg="#555555")
         self._lbl_result.config(text="", fg="#555555")
 
+    # ── Geräte-Auswahl ────────────────────────────────────────────────────────
+    def _get_input_devices(self):
+        """Gibt Liste von (index, name) für alle Eingabegeräte zurück."""
+        devs = []
+        for i, d in enumerate(sd.query_devices()):
+            if d["max_input_channels"] > 0:
+                devs.append((i, d["name"]))
+        return devs
+
+    def _on_device_change(self, event=None):
+        name = self._dev_var.get()
+        for idx, n in self._input_devs:
+            if n == name:
+                self._device_idx = idx
+                break
+        # Stream neu starten mit neuem Gerät
+        if self._stream:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+        self._start_audio()
+
     # ── Audio: PipeWire via sounddevice ───────────────────────────────────────
     def _start_audio(self):
         if not SD_AVAILABLE:
             return
         try:
             self._stream = sd.InputStream(
+                device=self._device_idx,
                 samplerate=SAMPLE_RATE, channels=1, dtype="float32",
                 blocksize=BUFFER_SIZE, callback=self._audio_cb
             )
