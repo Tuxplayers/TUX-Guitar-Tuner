@@ -71,11 +71,12 @@ class TuxTunerGUI:
         self._sample_rate = 48000
 
         # GUI state
-        self._active_str = None
-        self._needle_id  = None
-        self._str_btns   = []
-        self._ref_wgts   = []
-        self._panel_ok   = False
+        self._cur_tuning  = None   # aktives Tuning (Liste aller Saiten)
+        self._auto_str    = None   # zuletzt erkannte Saite (num, note, hz)
+        self._needle_id   = None
+        self._str_btns    = []
+        self._ref_wgts    = []
+        self._panel_ok    = False
 
         self._load_images()
         self._build_footer()
@@ -174,8 +175,11 @@ class TuxTunerGUI:
                         text="qpwgraph: Studio 1824c → TuxGuitarTuner:input",
                         fg="#555555", bg="#1a1a1a", font=("Arial", 7),
                         cursor="hand2")
-        hint.pack(pady=(0, 6))
+        hint.pack(pady=(0, 2))
         hint.bind("<Button-1>", lambda e: self._auto_connect())
+
+        tk.Label(parent, text="Tuning wählen → Saite spielen → fertig.",
+                 fg="#446644", bg="#1a1a1a", font=("Arial", 7, "italic")).pack(pady=(0, 4))
 
         tk.Label(parent, text="Tuning wählen — dann Saite antippen:",
                  fg="#aaaaaa", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(0, 6))
@@ -229,7 +233,7 @@ class TuxTunerGUI:
         ftr.pack(side="bottom", fill="x")
         tk.Frame(ftr, bg="#00bcd4", height=1).pack(fill="x")
         tk.Label(ftr, text="© 2026 Heiko Schäfer (TUXPLAYER) | www.tuxhs.de",
-                 fg="#333333", bg="#0d0d0d", font=("Arial", 8)).pack(pady=(2, 0))
+                 fg="#888888", bg="#0d0d0d", font=("Arial", 8)).pack(pady=(2, 0))
         tk.Button(ftr, text="✖  BEENDEN", command=self._quit,
                   bg="#440000", fg="white", font=("Arial", 10, "bold"),
                   cursor="hand2", relief="flat", pady=5).pack(fill="x", padx=12, pady=(4, 6))
@@ -265,7 +269,11 @@ class TuxTunerGUI:
 
         reg(tk.Label(self._right, text=f"🎸  {name}",
                      fg="#00ff00", bg="#0d0d0d",
-                     font=("Arial", 13, "bold"))).pack(pady=(10, 4))
+                     font=("Arial", 13, "bold"))).pack(pady=(10, 2))
+
+        reg(tk.Label(self._right, text="Einfach eine Saite spielen ↓",
+                     fg="#446644", bg="#0d0d0d",
+                     font=("Arial", 8, "italic"))).pack(pady=(0, 4))
 
         bf = reg(tk.Frame(self._right, bg="#0d0d0d"))
         bf.pack(padx=8, pady=(0, 4))
@@ -275,9 +283,8 @@ class TuxTunerGUI:
                             width=5, height=2,
                             bg="#1a1a1a", fg="#666666",
                             font=("Monospace", 8, "bold"),
-                            relief="flat", cursor="hand2",
-                            activebackground="#005500", activeforeground="white",
-                            command=lambda n=num, nt=note, h=hz: self._select_string(n, nt, h))
+                            relief="flat",
+                            state="disabled")   # nur visuelle Referenz
             btn.pack(side="left", padx=2)
             self._str_btns.append((num, btn))
             reg(btn)
@@ -287,7 +294,7 @@ class TuxTunerGUI:
         self._cv.pack(pady=2)
         self._draw_dial()
 
-        self._lbl_target = reg(tk.Label(self._right, text="↑ Saite auswählen",
+        self._lbl_target = reg(tk.Label(self._right, text="Saite spielen…",
                                         fg="#555555", bg="#0d0d0d",
                                         font=("Monospace", 10)))
         self._lbl_target.pack()
@@ -334,22 +341,18 @@ class TuxTunerGUI:
                                            fill="#00bcd4", outline="")
         self._cx, self._cy = cx, cy
 
-    # ── Tuning / Saite wählen ─────────────────────────────────────────────────
+    # ── Tuning wählen ─────────────────────────────────────────────────────────
     def _select_tuning(self, name, strings):
+        self._cur_tuning = strings
+        self._auto_str   = None
         self._build_panel(name, strings)
-        self.status.config(text=f"● {name} — Saite wählen", fg="#00ff00")
+        self.status.config(text=f"● {name} — Saite spielen!", fg="#00ff00")
 
-    def _select_string(self, num, note, hz):
-        self._active_str = (num, note, hz)
+    def _highlight_string(self, num):
+        """Hebt den automatisch erkannten Saiten-Button hervor."""
         for n, btn in self._str_btns:
             btn.config(bg="#005500" if n == num else "#1a1a1a",
                        fg="#00ff00" if n == num else "#666666")
-        self._lbl_target.config(
-            text=f"Ziel:     Saite {num}  {note}  {hz:.2f} Hz",
-            fg="#aaaaaa"
-        )
-        self._lbl_hz.config(text="Spiele die Saite…", fg="#555555")
-        self._lbl_result.config(text="", fg="#555555")
 
     # ── JACK Audio ────────────────────────────────────────────────────────────
     def _start_jack(self):
@@ -423,12 +426,25 @@ class TuxTunerGUI:
             return None
         return float(freqs[np.argmax(mag_g)])
 
-    # ── Meter aktualisieren ───────────────────────────────────────────────────
+    # ── Meter aktualisieren (Auto-Erkennung) ─────────────────────────────────
     def _update_meter(self):
-        if self._active_str is not None and self._panel_ok:
+        if self._cur_tuning is not None and self._panel_ok:
             hz = self._detect_hz()
-            _, note, target = self._active_str
             if hz is not None:
+                # Nächste Saite automatisch finden
+                closest = min(self._cur_tuning,
+                              key=lambda s: abs(1200 * math.log2(hz / s[2])))
+                num, note, target = closest
+
+                # Button auto-highlighten (nur wenn geändert)
+                if self._auto_str != num:
+                    self._auto_str = num
+                    self._highlight_string(num)
+                    self._lbl_target.config(
+                        text=f"Saite {num}  —  {note}  —  {target:.2f} Hz",
+                        fg="#aaaaaa"
+                    )
+
                 cents = 1200.0 * math.log2(hz / target)
                 diff  = hz - target
                 sign  = "+" if diff >= 0 else ""
@@ -450,7 +466,7 @@ class TuxTunerGUI:
                     )
                 self._draw_needle(cents)
             else:
-                self._lbl_hz.config(text="Spiele die Saite…", fg="#555555")
+                self._lbl_hz.config(text="Saite spielen…", fg="#555555")
                 self._lbl_result.config(text="", fg="#555555")
                 self._draw_needle(None)
         self.root.after(80, self._update_meter)
