@@ -60,8 +60,15 @@ class TuxTunerGUI:
         self._build_header()
         self._build_body()
 
-        # Fenstergröße nach Build bestimmen
+        # Fenster rechts auf dem Bildschirm positionieren
         self.root.update_idletasks()
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        w  = self.root.winfo_reqwidth()
+        h  = self.root.winfo_reqheight()
+        x  = sw - w - 20
+        y  = (sh - h) // 2
+        self.root.geometry(f"+{x}+{y}")
 
         # Ctrl+C
         signal.signal(signal.SIGINT, lambda *a: self._quit())
@@ -307,6 +314,9 @@ class TuxTunerGUI:
                 )
             self.status.config(text=f"● Lingot aktiv — {name}", fg="#00ff00")
             self._update_ref_panel(name, strings)
+            # Unser Fenster nach Lingot-Start nach vorne holen
+            self.root.after(600, self.root.lift)
+            self.root.after(600, self.root.focus_force)
         except FileNotFoundError:
             self.status.config(text="● Lingot nicht gefunden", fg="#ff4444")
             self._update_ref_panel(name, strings)   # Referenz trotzdem zeigen
