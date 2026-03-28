@@ -2,9 +2,9 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.0.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.1.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
-#          Auto-Kanal-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
+#          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
 # LICENSE: MIT (Code) | CC BY-SA 4.0 (Bilder)
 # -----------------------------------------------------------------------------
@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import ttk
 import os
 import signal
+import time
 import webbrowser
 import math
 import threading
@@ -30,10 +31,12 @@ try:
 except ImportError:
     PIL_AVAILABLE = False
 
-BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
-BLOCK       = 2048          # Samples pro Callback-Block
-HISTORY     = 16            # Blöcke akkumulieren → ~0.7 s @ 48 kHz
-SILENCE_THR = 0.00008       # RMS-Schwelle (Grundrauschen ≈ 0.00001)
+BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
+BLOCK         = 2048        # Samples pro Callback-Block
+HISTORY       = 16          # Blöcke akkumulieren → ~0.7 s @ 48 kHz
+SILENCE_THR   = 0.001       # RMS-Schwelle für Pitch-Erkennung
+BEEP_MIN_RMS  = 0.003       # Mindest-RMS damit Beep ausgelöst wird
+BEEP_COOLDOWN = 3.0         # Sekunden zwischen zwei Beeps
 
 # ── Tuning data ───────────────────────────────────────────────────────────────
 TUNINGS = [
@@ -74,10 +77,11 @@ class TuxTunerGUI:
         self._beep_pos    = 0
 
         # GUI
-        self._cur_tuning  = None
-        self._auto_str    = None
-        self._was_in_tune = False
-        self._needle_id   = None
+        self._cur_tuning    = None
+        self._auto_str      = None
+        self._was_in_tune   = False
+        self._last_beep_time = 0.0
+        self._needle_id     = None
         self._str_btns    = []
         self._ref_wgts    = []
         self._panel_ok    = False
@@ -215,7 +219,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.0.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.1.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -418,7 +422,7 @@ class TuxTunerGUI:
             self._ring = np.roll(self._ring, -len(mono))
             self._ring[-len(mono):] = mono
 
-    # ── Pitch-Erkennung ───────────────────────────────────────────────────────
+    # ── Pitch-Erkennung (HPS — Harmonic Product Spectrum) ────────────────────
     def _detect_hz(self):
         with self._lock:
             data = self._ring.copy()
@@ -426,14 +430,25 @@ class TuxTunerGUI:
         if rms < SILENCE_THR:
             return None, rms
         windowed = data * np.hanning(len(data))
-        n_fft  = len(data) * 2
-        mag    = np.abs(np.fft.rfft(windowed, n=n_fft))
-        freqs  = np.fft.rfftfreq(n_fft, 1.0 / self._sample_rate)
-        mask   = (freqs >= 65) & (freqs <= 400)
-        mag_g  = np.where(mask, mag, 0.0)
-        if mag_g.max() < 0.001:
+        n_fft = len(data) * 4          # Zero-Padding → bessere Auflösung
+        mag   = np.abs(np.fft.rfft(windowed, n=n_fft))
+        freqs = np.fft.rfftfreq(n_fft, 1.0 / self._sample_rate)
+
+        # HPS: Produkt des Spektrums mit seinen Downsamplings.
+        # Obertöne werden unterdrückt, Grundton verstärkt.
+        hps = mag.copy()
+        for h in range(2, 6):
+            ds = mag[::h]
+            n  = min(len(hps), len(ds))
+            hps[:n] *= ds[:n]
+            hps[n:]  = 0.0
+
+        # Gitarrenbereich E2=82 Hz … E4=330 Hz
+        mask  = (freqs >= 70) & (freqs <= 350)
+        hps_g = np.where(mask, hps, 0.0)
+        if hps_g.max() < 1e-20:
             return None, rms
-        return float(freqs[np.argmax(mag_g)]), rms
+        return float(freqs[np.argmax(hps_g)]), rms
 
     # ── Beep ──────────────────────────────────────────────────────────────────
     def _trigger_beep(self):
@@ -487,8 +502,12 @@ class TuxTunerGUI:
                 if abs(cents) <= 8:
                     self._lbl_result.config(text="✔  IN TUNE", fg="#00ff00")
                     if not self._was_in_tune:
+                        now = time.time()
+                        if (rms >= BEEP_MIN_RMS and
+                                now - self._last_beep_time >= BEEP_COOLDOWN):
+                            self._last_beep_time = now
+                            self._trigger_beep()
                         self._was_in_tune = True
-                        self._trigger_beep()
                 elif abs(cents) <= 25:
                     self._lbl_result.config(
                         text="♯  ZU HOCH" if cents > 0 else "♭  ZU TIEF", fg="#ffaa00")
