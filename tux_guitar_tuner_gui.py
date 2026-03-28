@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.8.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.9.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -36,9 +36,10 @@ BLOCK         = 2048        # Samples pro Callback-Block
 HISTORY       = 16          # Blöcke akkumulieren → ~0.7 s @ 48 kHz
 SILENCE_THR      = 0.001    # RMS-Schwelle für Pitch-Erkennung
 BEEP_MIN_RMS     = 0.003    # Mindest-RMS beim Beep (Saite noch klingend)
-BEEP_ATTACK_THR  = 0.008    # Peak-RMS bei Notenbeginn — echter Anschlag nötig
-                            # D3/G3/B3/E4 (dünne Saiten): Peak ~0.008–0.015 → OK
-                            # Körper-Klopfen → Resonanz: Peak ~0.003–0.006 → kein Beep
+BEEP_ATTACK_THR  = 0.015    # Einzelblock-Peak bei Anschlag — echter Anschlag nötig
+                            # Einzelblock (42ms) = unverdünnter Anschlags-Peak
+                            # Alle Saiten (auch E4): Einzelblock-Peak ~0.015–0.060
+                            # Brummen/Rauschen/Klopfen: Einzelblock-Peak ~0.001–0.008
 BEEP_COOLDOWN    = 3.0      # Sekunden zwischen zwei Beeps
 BEEP_MIN_FRAMES  = 25       # Frames konstant IN TUNE (25×80ms=2s Haltedauer)
 
@@ -226,7 +227,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.8.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.9.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -244,8 +245,33 @@ class TuxTunerGUI:
         lnk = tk.Label(parent, text="🌐 www.tuxhs.de",
                        fg="#00bcd4", bg="#1a1a1a",
                        font=("Arial", 9, "underline"), cursor="hand2")
-        lnk.pack(pady=(6, 4))
+        lnk.pack(pady=(6, 2))
         lnk.bind("<Button-1>", lambda e: webbrowser.open("https://www.tuxhs.de"))
+
+        # ── Spendenbuttons ────────────────────────────────────────────────────
+        tk.Label(parent, text="─────────────────────────────",
+                 fg="#333333", bg="#1a1a1a", font=("Monospace", 8)).pack(pady=(8, 4))
+        tk.Label(parent, text="☕  Gefällt dir der Tuner? Spendiere einen Kaffee!",
+                 fg="#aaaaaa", bg="#1a1a1a", font=("Arial", 8)).pack()
+
+        btn_frame = tk.Frame(parent, bg="#1a1a1a")
+        btn_frame.pack(pady=6)
+
+        bmac = tk.Button(btn_frame, text="☕  Buy Me a Coffee",
+                         bg="#FFDD00", fg="#000000",
+                         font=("Arial", 9, "bold"), relief="flat",
+                         padx=10, pady=5, cursor="hand2",
+                         command=lambda: webbrowser.open(
+                             "https://buymeacoffee.com/schaefer.heiko"))
+        bmac.grid(row=0, column=0, padx=6)
+
+        paypal = tk.Button(btn_frame, text="💸  PayPal Spende",
+                           bg="#003087", fg="#ffffff",
+                           font=("Arial", 9, "bold"), relief="flat",
+                           padx=10, pady=5, cursor="hand2",
+                           command=lambda: webbrowser.open(
+                               "https://paypal.me/tuxplayer"))
+        paypal.grid(row=0, column=1, padx=6)
 
     # ── Footer ────────────────────────────────────────────────────────────────
     def _build_footer(self):
@@ -439,10 +465,12 @@ class TuxTunerGUI:
             # Dynamisches Fenster: nur bereits empfangene Samples analysieren.
             # Ab Block 2 (~85 ms) reagiert der Tuner — kein 0.7s Warmup mehr.
             n_samples = max(min(self._blocks_recv, HISTORY) * BLOCK, BLOCK * 2)
-            data = self._ring[-n_samples:].copy()
-        rms = float(np.sqrt(np.mean(data ** 2)))
+            data       = self._ring[-n_samples:].copy()
+            last_block = self._ring[-BLOCK:].copy()   # nur letzter Block (42ms)
+        rms       = float(np.sqrt(np.mean(data ** 2)))
+        short_rms = float(np.sqrt(np.mean(last_block ** 2)))  # unverdünnter Momentan-RMS
         if rms < SILENCE_THR:
-            return None, rms
+            return None, rms, short_rms
         windowed = data * np.hanning(len(data))
         n_fft = len(data) * 4          # Zero-Padding → bessere Auflösung
         mag   = np.abs(np.fft.rfft(windowed, n=n_fft))
@@ -461,8 +489,8 @@ class TuxTunerGUI:
         mask  = (freqs >= 70) & (freqs <= 350)
         hps_g = np.where(mask, hps, 0.0)
         if hps_g.max() < 1e-20:
-            return None, rms
-        return float(freqs[np.argmax(hps_g)]), rms
+            return None, rms, short_rms
+        return float(freqs[np.argmax(hps_g)]), rms, short_rms
 
     # ── Beep ──────────────────────────────────────────────────────────────────
     def _trigger_beep(self):
@@ -482,7 +510,7 @@ class TuxTunerGUI:
     # ── Meter / VU aktualisieren ──────────────────────────────────────────────
     def _update_meter(self):
         if self._cur_tuning is not None and self._panel_ok:
-            hz, rms = self._detect_hz()
+            hz, rms, short_rms = self._detect_hz()
 
             # VU-Balken
             if rms > 0:
@@ -497,8 +525,10 @@ class TuxTunerGUI:
             self._lbl_rms.config(text=f"RMS {rms:.5f}", fg="#444444")
 
             if hz is not None:
-                # Peak-RMS seit Notenbeginn mitverfolgen
-                self._note_peak_rms = max(self._note_peak_rms, rms)
+                # Einzelblock-Peak tracken (unverdünnt, kein Buffer-Averaging).
+                # Echter Anschlag: short_rms 0.015–0.060 → über BEEP_ATTACK_THR
+                # Brummen/Klopfen: short_rms 0.001–0.008 → darunter
+                self._note_peak_rms = max(self._note_peak_rms, short_rms)
 
                 closest = min(self._cur_tuning,
                               key=lambda s: abs(1200 * math.log2(hz / s[2])))
