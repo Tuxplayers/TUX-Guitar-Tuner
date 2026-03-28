@@ -32,9 +32,8 @@ except ImportError:
     PIL_AVAILABLE = False
 
 BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
-SAMPLE_RATE  = 44100
-BUFFER_SIZE  = 4096    # ~93 ms @ 44100 Hz
-SILENCE_THR  = 0.005   # RMS-Schwellwert (Stille)
+BUFFER_SIZE  = 4096    # Samples pro Block
+SILENCE_THR  = 0.002   # RMS-Schwellwert (Stille) — niedrig für Interface-Eingänge
 
 # ── Tuning data ───────────────────────────────────────────────────────────────
 TUNINGS = [
@@ -67,6 +66,7 @@ class TuxTunerGUI:
         self._audio_buf  = np.zeros(BUFFER_SIZE, dtype="float32")
         self._lock       = threading.Lock()
         self._stream     = None
+        self._sample_rate = 44100  # wird beim Stream-Start auf Gerät-Rate gesetzt
         self._active_str = None    # (num, note, hz)
         self._needle_id  = None
         self._str_btns   = []
@@ -405,14 +405,22 @@ class TuxTunerGUI:
         if not SD_AVAILABLE:
             return
         try:
+            # Native Sample-Rate des Geräts abfragen
+            dev_info = sd.query_devices(self._device_idx)
+            self._sample_rate = int(dev_info["default_samplerate"])
             self._stream = sd.InputStream(
                 device=self._device_idx,
-                samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                samplerate=self._sample_rate,
+                channels=1, dtype="float32",
                 blocksize=BUFFER_SIZE, callback=self._audio_cb
             )
             self._stream.start()
+            self.status.config(
+                text=f"● {dev_info['name'][:25]}  ({self._sample_rate} Hz)",
+                fg="#00ff00"
+            )
         except Exception as e:
-            self.status.config(text=f"● Mikrofon: {e}", fg="#ff4444")
+            self.status.config(text=f"● Fehler: {e}", fg="#ff4444")
 
     def _audio_cb(self, indata, frames, time, status):
         with self._lock:
@@ -425,11 +433,11 @@ class TuxTunerGUI:
         rms = math.sqrt(float(np.mean(data ** 2)))
         if rms < SILENCE_THR:
             return None
-        # Hann-Fenster + Zero-Padding → feine Hz-Auflösung (~2.7 Hz/Bin)
+        # Hann-Fenster + Zero-Padding → feine Hz-Auflösung
         windowed = data * np.hanning(len(data))
         n_fft  = BUFFER_SIZE * 4
         mag    = np.abs(np.fft.rfft(windowed, n=n_fft))
-        freqs  = np.fft.rfftfreq(n_fft, 1.0 / SAMPLE_RATE)
+        freqs  = np.fft.rfftfreq(n_fft, 1.0 / self._sample_rate)
         # Nur Gitarren-Bereich: E2 (82 Hz) bis E4+ (350 Hz)
         mask   = (freqs >= 65) & (freqs <= 400)
         mag_g  = np.where(mask, mag, 0.0)
