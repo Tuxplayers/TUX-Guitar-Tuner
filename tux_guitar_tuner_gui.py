@@ -2,10 +2,10 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v4.0.0 - Integrierter Chromatic Tuner
-# PURPOSE: Gitarrenstimmer mit eingebautem Mikrofon-Tuner (kein Lingot nötig).
-#          PipeWire-kompatibel via sounddevice · Pitch-Erkennung via numpy FFT.
-#          Analoges Zifferblatt (Canvas) · Rot/Grün-Anzeige · Saitenauswahl.
+# DESC   : TUX GUITAR TUNER GUI v5.0.0 - JACK/PipeWire Native Edition
+# PURPOSE: Gitarrenstimmer mit eingebautem JACK-Tuner (PipeWire-nativ).
+#          Erscheint in qpwgraph als "TuxGuitarTuner" — verbindbar wie Bitwig.
+#          Pitch-Erkennung via numpy FFT · Analoges Zifferblatt · Rot/Grün.
 # Web    : https://www.tuxhs.de
 # LICENSE: MIT (Code) | CC BY-SA 4.0 (Bilder)
 # -----------------------------------------------------------------------------
@@ -18,12 +18,13 @@ import webbrowser
 import math
 import threading
 import numpy as np
+from collections import deque
 
 try:
-    import sounddevice as sd
-    SD_AVAILABLE = True
+    import jack
+    JACK_AVAILABLE = True
 except ImportError:
-    SD_AVAILABLE = False
+    JACK_AVAILABLE = False
 
 try:
     from PIL import Image, ImageTk
@@ -32,8 +33,8 @@ except ImportError:
     PIL_AVAILABLE = False
 
 BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
-BUFFER_SIZE  = 4096    # Samples pro Block
-SILENCE_THR  = 0.002   # RMS-Schwellwert (Stille) — niedrig für Interface-Eingänge
+BUFFER_SIZE  = 8192    # Samples für FFT (mehr = bessere Hz-Auflösung)
+SILENCE_THR  = 0.0005  # RMS-Schwellwert
 
 # ── Tuning data ───────────────────────────────────────────────────────────────
 TUNINGS = [
@@ -63,20 +64,21 @@ class TuxTunerGUI:
         self.root.configure(bg="#1a1a1a")
         self.root.resizable(False, False)
 
-        self._audio_buf  = np.zeros(BUFFER_SIZE, dtype="float32")
-        self._lock       = threading.Lock()
-        self._stream     = None
-        self._sample_rate = 44100  # wird beim Stream-Start auf Gerät-Rate gesetzt
-        self._n_channels  = 1
-        self._active_str = None    # (num, note, hz)
+        # Audio state
+        self._chunks     = deque(maxlen=40)   # JACK-Chunks (thread-safe append)
+        self._jack       = None
+        self._jack_in    = None
+        self._sample_rate = 48000
+
+        # GUI state
+        self._active_str = None
         self._needle_id  = None
         self._str_btns   = []
         self._ref_wgts   = []
-        self._panel_ok   = False   # True wenn Tuner-Panel aufgebaut
-        self._device_idx = None    # None = PipeWire-Default
+        self._panel_ok   = False
 
         self._load_images()
-        self._build_footer()       # footer zuerst → side=bottom sichert Position
+        self._build_footer()
         self._build_header()
         self._build_body()
 
@@ -87,7 +89,7 @@ class TuxTunerGUI:
         h  = self.root.winfo_reqheight()
         self.root.geometry(f"+{sw - w - 20}+{(sh - h)//2}")
 
-        self._start_audio()
+        self._start_jack()
         self.root.after(80, self._update_meter)
         signal.signal(signal.SIGINT, lambda *a: self._quit())
         self.root.after(200, self._poll_signals)
@@ -156,32 +158,24 @@ class TuxTunerGUI:
                  font=("Arial", 13, "bold"), fg="#00ff00",
                  bg="#1a1a1a", pady=6).pack()
 
-        mic_txt = "● Mikrofon bereit (PipeWire)" if SD_AVAILABLE else "● sounddevice fehlt — pip install sounddevice"
-        mic_col = "#00ff00" if SD_AVAILABLE else "#ff4444"
-        tk.Label(parent, text=mic_txt, fg=mic_col, bg="#1a1a1a",
-                 font=("Arial", 8)).pack(pady=(0, 4))
+        # JACK-Status
+        if JACK_AVAILABLE:
+            jack_txt = "● JACK/PipeWire bereit"
+            jack_col = "#00ff00"
+        else:
+            jack_txt = "● pip install JACK-Client"
+            jack_col = "#ff4444"
+        self._lbl_jack = tk.Label(parent, text=jack_txt, fg=jack_col,
+                                   bg="#1a1a1a", font=("Arial", 8))
+        self._lbl_jack.pack(pady=(0, 2))
 
-        # Geräte-Auswahl Dropdown
-        if SD_AVAILABLE:
-            self._input_devs = self._get_input_devices()
-            dev_names = [d[1] for d in self._input_devs]
-            self._dev_var = tk.StringVar(value=dev_names[0] if dev_names else "—")
-
-            dev_frame = tk.Frame(parent, bg="#1a1a1a")
-            dev_frame.pack(fill="x", padx=16, pady=(0, 6))
-            tk.Label(dev_frame, text="🎙", bg="#1a1a1a", fg="#aaaaaa",
-                     font=("Arial", 9)).pack(side="left")
-            dev_menu = ttk.Combobox(dev_frame, textvariable=self._dev_var,
-                                    values=dev_names, state="readonly", width=28,
-                                    font=("Arial", 8))
-            dev_menu.pack(side="left", padx=(4, 0))
-            dev_menu.bind("<<ComboboxSelected>>", self._on_device_change)
-            # PreSonus automatisch vorwählen wenn vorhanden
-            for i, (idx, name) in enumerate(self._input_devs):
-                if "1824" in name or "Studio" in name:
-                    self._dev_var.set(name)
-                    self._device_idx = idx
-                    break
+        # Verbindungshinweis
+        hint = tk.Label(parent,
+                        text="qpwgraph: Studio 1824c → TuxGuitarTuner:input",
+                        fg="#555555", bg="#1a1a1a", font=("Arial", 7),
+                        cursor="hand2")
+        hint.pack(pady=(0, 6))
+        hint.bind("<Button-1>", lambda e: self._auto_connect())
 
         tk.Label(parent, text="Tuning wählen — dann Saite antippen:",
                  fg="#aaaaaa", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(0, 6))
@@ -208,7 +202,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 4.0.0  |  2026-03-28",
+        tk.Label(parent, text="Version 5.0.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -217,11 +211,7 @@ class TuxTunerGUI:
             "📍  Standort  Kirchentellinsfurt, DE\n\n"
             "─────────────────────────────\n\n"
             "📄  Code-Lizenz:  MIT License\n"
-            "    Nutzung, Änderung, Weitergabe\n"
-            "    erlaubt — mit Namensnennung.\n\n"
-            "🖼   Bild-Lizenz:  CC BY-SA 4.0\n"
-            "    Logo & Maskottchen: Urheber\n"
-            "    muss genannt werden.\n\n"
+            "🖼   Bild-Lizenz:  CC BY-SA 4.0\n\n"
             "─────────────────────────────\n\n"
             "🎸  BORN TO LOSE — LIVE TO WIN  🤘"
         )
@@ -246,7 +236,7 @@ class TuxTunerGUI:
 
     # ── Rechtes Panel: Platzhalter ────────────────────────────────────────────
     def _show_placeholder(self):
-        self._panel_ok  = False
+        self._panel_ok   = False
         self._active_str = None
         self._str_btns.clear()
         for w in self._ref_wgts:
@@ -261,7 +251,7 @@ class TuxTunerGUI:
 
     # ── Rechtes Panel: Tuner aufbauen ─────────────────────────────────────────
     def _build_panel(self, name, strings):
-        self._panel_ok  = False
+        self._panel_ok   = False
         self._active_str = None
         self._str_btns.clear()
         for w in self._ref_wgts:
@@ -273,12 +263,10 @@ class TuxTunerGUI:
             self._ref_wgts.append(w)
             return w
 
-        # Tuning-Name
         reg(tk.Label(self._right, text=f"🎸  {name}",
                      fg="#00ff00", bg="#0d0d0d",
                      font=("Arial", 13, "bold"))).pack(pady=(10, 4))
 
-        # Saitenauswahl (6 Buttons)
         bf = reg(tk.Frame(self._right, bg="#0d0d0d"))
         bf.pack(padx=8, pady=(0, 4))
         for num, note, hz in strings:
@@ -294,13 +282,11 @@ class TuxTunerGUI:
             self._str_btns.append((num, btn))
             reg(btn)
 
-        # Canvas Zifferblatt
         self._cv = reg(tk.Canvas(self._right, width=390, height=198,
                                  bg="#0d0d0d", highlightthickness=0))
         self._cv.pack(pady=2)
         self._draw_dial()
 
-        # Info-Labels
         self._lbl_target = reg(tk.Label(self._right, text="↑ Saite auswählen",
                                         fg="#555555", bg="#0d0d0d",
                                         font=("Monospace", 10)))
@@ -318,53 +304,41 @@ class TuxTunerGUI:
 
         self._panel_ok = True
 
-    # ── Zifferblatt zeichnen (statischer Hintergrund) ─────────────────────────
+    # ── Zifferblatt ───────────────────────────────────────────────────────────
     def _draw_dial(self):
-        """Zeichnet Bögen, Skala und Beschriftung mit tkinter Canvas."""
         cx, cy, r = 195, 180, 148
-
-        # Farbzonen als Bogensegmente
-        # tkinter: start=0 → Ost, positiv → Gegenuhrzeigersinn
-        # Unser Meter: 180°=links(♭) … 90°=oben(0ct) … 0°=rechts(♯)
         zones = [
-            (140, 40, "#991100", 16),   # links  rot    (♭50…♭30)
-            (110, 30, "#aa6600", 14),   # links  gelb   (♭30…♭10)
-            ( 70, 40, "#007700", 20),   # mitte  grün   (±10 cents)
-            ( 40, 30, "#aa6600", 14),   # rechts gelb   (♯10…♯30)
-            (  0, 40, "#991100", 16),   # rechts rot    (♯30…♯50)
+            (140, 40, "#991100", 16),
+            (110, 30, "#aa6600", 14),
+            ( 70, 40, "#007700", 20),
+            ( 40, 30, "#aa6600", 14),
+            (  0, 40, "#991100", 16),
         ]
         for start, ext, col, lw in zones:
             self._cv.create_arc(cx-r, cy-r, cx+r, cy+r,
                                 start=start, extent=ext,
                                 outline=col, width=lw, style="arc")
-
-        # Skala-Striche & Beschriftungen
         ticks = [(-50,"♭50"), (-25,"♭25"), (0,"◉"), (25,"♯25"), (50,"♯50")]
         for val, lbl in ticks:
-            ang = math.radians(90 - (val / 50) * 80)   # links=♭, rechts=♯
-            # Tick-Strich
+            ang = math.radians(90 - (val / 50) * 80)
             x1 = cx + (r - 22) * math.cos(ang)
             y1 = cy - (r - 22) * math.sin(ang)
             x2 = cx + (r +  5) * math.cos(ang)
             y2 = cy - (r +  5) * math.sin(ang)
             self._cv.create_line(x1, y1, x2, y2, fill="#666666", width=2)
-            # Label
             xl = cx + (r - 42) * math.cos(ang)
             yl = cy - (r - 42) * math.sin(ang)
             col = "#00cc00" if val == 0 else "#666666"
             self._cv.create_text(xl, yl, text=lbl, fill=col, font=("Arial", 8, "bold"))
-
-        # Pivot-Punkt (Zeigerdrehpunkt)
         self._pivot = self._cv.create_oval(cx-8, cy-8, cx+8, cy+8,
                                            fill="#00bcd4", outline="")
         self._cx, self._cy = cx, cy
 
-    # ── Tuning wählen ─────────────────────────────────────────────────────────
+    # ── Tuning / Saite wählen ─────────────────────────────────────────────────
     def _select_tuning(self, name, strings):
         self._build_panel(name, strings)
         self.status.config(text=f"● {name} — Saite wählen", fg="#00ff00")
 
-    # ── Saite wählen ──────────────────────────────────────────────────────────
     def _select_string(self, num, note, hz):
         self._active_str = (num, note, hz)
         for n, btn in self._str_btns:
@@ -377,86 +351,83 @@ class TuxTunerGUI:
         self._lbl_hz.config(text="Spiele die Saite…", fg="#555555")
         self._lbl_result.config(text="", fg="#555555")
 
-    # ── Geräte-Auswahl ────────────────────────────────────────────────────────
-    def _get_input_devices(self):
-        """Gibt Liste von (index, name) für alle Eingabegeräte zurück."""
-        devs = []
-        for i, d in enumerate(sd.query_devices()):
-            if d["max_input_channels"] > 0:
-                devs.append((i, d["name"]))
-        return devs
-
-    def _on_device_change(self, event=None):
-        name = self._dev_var.get()
-        for idx, n in self._input_devs:
-            if n == name:
-                self._device_idx = idx
-                break
-        # Stream neu starten mit neuem Gerät
-        if self._stream:
-            try:
-                self._stream.stop()
-                self._stream.close()
-            except Exception:
-                pass
-        self._start_audio()
-
-    # ── Audio: PipeWire via sounddevice ───────────────────────────────────────
-    def _start_audio(self):
-        if not SD_AVAILABLE:
+    # ── JACK Audio ────────────────────────────────────────────────────────────
+    def _start_jack(self):
+        if not JACK_AVAILABLE:
             return
         try:
-            # Native Sample-Rate und Kanalanzahl des Geräts abfragen
-            dev_info = sd.query_devices(self._device_idx)
-            self._sample_rate = int(dev_info["default_samplerate"])
-            n_ch = min(int(dev_info["max_input_channels"]), 36)
-            self._n_channels = n_ch
-            self._stream = sd.InputStream(
-                device=self._device_idx,
-                samplerate=self._sample_rate,
-                channels=n_ch, dtype="float32",
-                blocksize=BUFFER_SIZE, callback=self._audio_cb
-            )
-            self._stream.start()
-            self.status.config(
-                text=f"● {dev_info['name'][:22]}  ({self._sample_rate} Hz, {n_ch}ch)",
+            self._jack = jack.Client("TuxGuitarTuner")
+            self._jack_in = self._jack.inports.register("input")
+            self._sample_rate = self._jack.samplerate
+
+            @self._jack.set_process_callback
+            def _process(frames):
+                data = self._jack_in.get_array().copy()
+                self._chunks.append(data)
+
+            self._jack.activate()
+
+            # Auto-Connect versuchen
+            self.root.after(800, self._auto_connect)
+
+            self._lbl_jack.config(
+                text=f"● TuxGuitarTuner aktiv ({self._sample_rate} Hz)",
                 fg="#00ff00"
             )
         except Exception as e:
-            self.status.config(text=f"● Fehler: {e}", fg="#ff4444")
+            self._lbl_jack.config(text=f"● JACK Fehler: {e}", fg="#ff4444")
 
-    def _audio_cb(self, indata, frames, time, status):
-        with self._lock:
-            # Kanal mit der höchsten Energie automatisch wählen
-            rms_per_ch = np.sqrt(np.mean(indata ** 2, axis=0))
-            best = int(np.argmax(rms_per_ch))
-            self._audio_buf = indata[:, best].copy()
+    def _auto_connect(self):
+        """Versucht Studio 1824c Pro automatisch zu verbinden."""
+        if not self._jack:
+            return
+        try:
+            # Alle physischen Output-Ports (= Hardware-Eingänge)
+            hw_ports = self._jack.get_ports(is_output=True, is_physical=True)
+            if not hw_ports:
+                return
+            # PreSonus bevorzugen, sonst erstes verfügbares
+            presonus = [p for p in hw_ports if "1824" in p.name or "Studio" in p.name]
+            target = presonus[0] if presonus else hw_ports[0]
+            self._jack.connect(target, self._jack_in)
+            self._lbl_jack.config(
+                text=f"● Verbunden: {target.name.split(':')[-1]}",
+                fg="#00ff00"
+            )
+        except Exception:
+            pass   # Schon verbunden oder kein physisches Gerät — kein Fehler
 
     # ── Pitch-Erkennung (FFT) ─────────────────────────────────────────────────
     def _detect_hz(self):
-        with self._lock:
-            data = self._audio_buf.copy()
+        if not self._chunks:
+            return None
+        # Akkumuliere genug Samples
+        chunks = list(self._chunks)
+        data = np.concatenate(chunks)
+        if len(data) < 512:
+            return None
+        if len(data) > BUFFER_SIZE:
+            data = data[-BUFFER_SIZE:]
+
         rms = math.sqrt(float(np.mean(data ** 2)))
         if rms < SILENCE_THR:
             return None
-        # Hann-Fenster + Zero-Padding → feine Hz-Auflösung
+
         windowed = data * np.hanning(len(data))
-        n_fft  = BUFFER_SIZE * 4
+        n_fft  = max(len(data), BUFFER_SIZE) * 2
         mag    = np.abs(np.fft.rfft(windowed, n=n_fft))
         freqs  = np.fft.rfftfreq(n_fft, 1.0 / self._sample_rate)
-        # Nur Gitarren-Bereich: E2 (82 Hz) bis E4+ (350 Hz)
         mask   = (freqs >= 65) & (freqs <= 400)
         mag_g  = np.where(mask, mag, 0.0)
-        if mag_g.max() < 0.4:
+        if mag_g.max() < 0.1:
             return None
         return float(freqs[np.argmax(mag_g)])
 
-    # ── Meter aktualisieren (alle 80 ms) ──────────────────────────────────────
+    # ── Meter aktualisieren ───────────────────────────────────────────────────
     def _update_meter(self):
         if self._active_str is not None and self._panel_ok:
             hz = self._detect_hz()
             _, note, target = self._active_str
-
             if hz is not None:
                 cents = 1200.0 * math.log2(hz / target)
                 diff  = hz - target
@@ -468,20 +439,23 @@ class TuxTunerGUI:
                 if abs(cents) <= 8:
                     self._lbl_result.config(text="✔  IN TUNE", fg="#00ff00")
                 elif abs(cents) <= 25:
-                    txt = "♯  ZU HOCH" if cents > 0 else "♭  ZU TIEF"
-                    self._lbl_result.config(text=txt, fg="#ffaa00")
+                    self._lbl_result.config(
+                        text="♯  ZU HOCH" if cents > 0 else "♭  ZU TIEF",
+                        fg="#ffaa00"
+                    )
                 else:
-                    txt = "♯♯  STARK ZU HOCH" if cents > 0 else "♭♭  STARK ZU TIEF"
-                    self._lbl_result.config(text=txt, fg="#ff4444")
+                    self._lbl_result.config(
+                        text="♯♯  STARK ZU HOCH" if cents > 0 else "♭♭  STARK ZU TIEF",
+                        fg="#ff4444"
+                    )
                 self._draw_needle(cents)
             else:
                 self._lbl_hz.config(text="Spiele die Saite…", fg="#555555")
                 self._lbl_result.config(text="", fg="#555555")
                 self._draw_needle(None)
-
         self.root.after(80, self._update_meter)
 
-    # ── Zeiger zeichnen ───────────────────────────────────────────────────────
+    # ── Zeiger ────────────────────────────────────────────────────────────────
     def _draw_needle(self, cents):
         if not self._panel_ok:
             return
@@ -491,30 +465,24 @@ class TuxTunerGUI:
         if cents is None:
             self._cv.tag_raise(self._pivot)
             return
-
         clamped = max(-55.0, min(55.0, cents))
         ang = math.radians(90 - (clamped / 50) * 80)
         nx = self._cx + 128 * math.cos(ang)
         ny = self._cy - 128 * math.sin(ang)
-
-        if abs(cents) <= 8:
-            col = "#00ff00"
-        elif abs(cents) <= 25:
-            col = "#ffaa00"
-        else:
-            col = "#ff4444"
-
+        col = "#00ff00" if abs(cents) <= 8 else "#ffaa00" if abs(cents) <= 25 else "#ff4444"
         self._needle_id = self._cv.create_line(
-            self._cx, self._cy, nx, ny,
-            fill=col, width=3, capstyle="round"
+            self._cx, self._cy, nx, ny, fill=col, width=3, capstyle="round"
         )
         self._cv.tag_raise(self._pivot)
 
     # ── Sauber beenden ────────────────────────────────────────────────────────
     def _quit(self):
-        if self._stream:
-            self._stream.stop()
-            self._stream.close()
+        if self._jack:
+            try:
+                self._jack.deactivate()
+                self._jack.close()
+            except Exception:
+                pass
         self.root.destroy()
 
     def _poll_signals(self):
