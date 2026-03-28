@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.6.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.7.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -35,10 +35,10 @@ BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
 BLOCK         = 2048        # Samples pro Callback-Block
 HISTORY       = 16          # Blöcke akkumulieren → ~0.7 s @ 48 kHz
 SILENCE_THR      = 0.001    # RMS-Schwelle für Pitch-Erkennung
-BEEP_MIN_RMS     = 0.005    # Mindest-RMS beim Beep (Saite noch klingend)
-BEEP_ATTACK_THR  = 0.015    # Peak-RMS bei Notenbeginn — echter Anschlag nötig
-                            # Gezupfte Saite: Peak 0.02–0.05 → Beep OK
-                            # Körper-Klopfen → Resonanz: Peak ~0.005–0.010 → kein Beep
+BEEP_MIN_RMS     = 0.003    # Mindest-RMS beim Beep (Saite noch klingend)
+BEEP_ATTACK_THR  = 0.008    # Peak-RMS bei Notenbeginn — echter Anschlag nötig
+                            # D3/G3/B3/E4 (dünne Saiten): Peak ~0.008–0.015 → OK
+                            # Körper-Klopfen → Resonanz: Peak ~0.003–0.006 → kein Beep
 BEEP_COOLDOWN    = 3.0      # Sekunden zwischen zwei Beeps
 BEEP_MIN_FRAMES  = 25       # Frames konstant IN TUNE (25×80ms=2s Haltedauer)
 
@@ -225,7 +225,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.6.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.7.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
