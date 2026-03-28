@@ -65,10 +65,14 @@ class TuxTunerGUI:
         self.root.resizable(False, False)
 
         # Audio state
-        self._chunks     = deque(maxlen=40)   # JACK-Chunks (thread-safe append)
-        self._jack       = None
-        self._jack_in    = None
+        self._chunks      = deque(maxlen=40)   # JACK-Chunks (thread-safe append)
+        self._jack        = None
+        self._jack_in     = None
+        self._jack_out    = None
         self._sample_rate = 48000
+        self._beep_buf    = None   # Beep-Samples (float32 array)
+        self._beep_pos    = 0
+        self._was_in_tune = False
 
         # GUI state
         self._cur_tuning  = None   # aktives Tuning (Liste aller Saiten)
@@ -172,7 +176,7 @@ class TuxTunerGUI:
 
         # Verbindungshinweis
         hint = tk.Label(parent,
-                        text="qpwgraph: Studio 1824c → TuxGuitarTuner:input",
+                        text="qpwgraph: Studio 1824c → input  |  output → Kopfhörer",
                         fg="#555555", bg="#1a1a1a", font=("Arial", 7),
                         cursor="hand2")
         hint.pack(pady=(0, 2))
@@ -283,8 +287,7 @@ class TuxTunerGUI:
                             width=5, height=2,
                             bg="#1a1a1a", fg="#666666",
                             font=("Monospace", 8, "bold"),
-                            relief="flat",
-                            state="disabled")   # nur visuelle Referenz
+                            relief="flat")        # nur visuelle Referenz, kein Klick nötig
             btn.pack(side="left", padx=2)
             self._str_btns.append((num, btn))
             reg(btn)
@@ -355,18 +358,45 @@ class TuxTunerGUI:
                        fg="#00ff00" if n == num else "#666666")
 
     # ── JACK Audio ────────────────────────────────────────────────────────────
+    def _trigger_beep(self):
+        """Kurzer Bestätigungston: 2× 880 Hz — 'in tune!'"""
+        sr = self._sample_rate
+        t  = np.linspace(0, 0.12, int(sr * 0.12), endpoint=False)
+        wave = 0.45 * np.sin(2 * np.pi * 880 * t)
+        # Hüllkurve: soft attack + decay
+        env = np.ones(len(t), dtype="float32")
+        a = int(0.005 * sr)
+        d = int(0.04 * sr)
+        env[:a]  = np.linspace(0, 1, a)
+        env[-d:] = np.linspace(1, 0, d)
+        self._beep_buf = (wave * env).astype("float32")
+        self._beep_pos = 0
+
     def _start_jack(self):
         if not JACK_AVAILABLE:
             return
         try:
-            self._jack = jack.Client("TuxGuitarTuner")
-            self._jack_in = self._jack.inports.register("input")
+            self._jack     = jack.Client("TuxGuitarTuner")
+            self._jack_in  = self._jack.inports.register("input")
+            self._jack_out = self._jack.outports.register("output")
             self._sample_rate = self._jack.samplerate
 
             @self._jack.set_process_callback
             def _process(frames):
+                # Eingang → Puffer für FFT
                 data = self._jack_in.get_array().copy()
                 self._chunks.append(data)
+                # Ausgang → Beep oder Stille
+                out = self._jack_out.get_array()
+                out[:] = 0.0
+                if self._beep_buf is not None:
+                    left = len(self._beep_buf) - self._beep_pos
+                    if left > 0:
+                        n = min(frames, left)
+                        out[:n] = self._beep_buf[self._beep_pos:self._beep_pos + n]
+                        self._beep_pos += n
+                    else:
+                        self._beep_buf = None
 
             self._jack.activate()
 
@@ -454,6 +484,9 @@ class TuxTunerGUI:
                 )
                 if abs(cents) <= 8:
                     self._lbl_result.config(text="✔  IN TUNE", fg="#00ff00")
+                    if not self._was_in_tune:        # Beep nur beim Einrasten
+                        self._was_in_tune = True
+                        self._trigger_beep()
                 elif abs(cents) <= 25:
                     self._lbl_result.config(
                         text="♯  ZU HOCH" if cents > 0 else "♭  ZU TIEF",
@@ -464,8 +497,11 @@ class TuxTunerGUI:
                         text="♯♯  STARK ZU HOCH" if cents > 0 else "♭♭  STARK ZU TIEF",
                         fg="#ff4444"
                     )
+                if abs(cents) > 8:
+                    self._was_in_tune = False
                 self._draw_needle(cents)
             else:
+                self._was_in_tune = False
                 self._lbl_hz.config(text="Saite spielen…", fg="#555555")
                 self._lbl_result.config(text="", fg="#555555")
                 self._draw_needle(None)
