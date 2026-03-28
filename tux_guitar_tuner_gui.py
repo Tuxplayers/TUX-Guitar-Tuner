@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.9.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v7.0.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -223,55 +223,85 @@ class TuxTunerGUI:
 
     # ── Tab 2: Info ───────────────────────────────────────────────────────────
     def _build_info_tab(self, parent):
+        # Scrollbarer Inhalt
+        canvas = tk.Canvas(parent, bg="#1a1a1a", highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        inner = tk.Frame(canvas, bg="#1a1a1a")
+        canvas.create_window((0, 0), window=inner, anchor="nw", width=415)
+        inner.bind("<Configure>",
+                   lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+
+        def row(txt, fg="#cccccc", font=("Arial", 10), pady=1):
+            tk.Label(inner, text=txt, fg=fg, bg="#1a1a1a",
+                     font=font, justify="left").pack(anchor="w", padx=18, pady=pady)
+
+        # ── Kopf ─────────────────────────────────────────────────────────────
         if self._mascot_img:
-            tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
-        tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
-                 fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.9.0  |  2026-03-28",
-                 fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
-        info = (
-            "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
-            "🌐  Web        www.tuxhs.de\n"
-            "✉   Kontakt   contact@tuxhs.de\n"
-            "📍  Standort  Kirchentellinsfurt, DE\n\n"
-            "─────────────────────────────\n\n"
-            "📄  Code-Lizenz:  MIT License\n"
-            "🖼   Bild-Lizenz:  CC BY-SA 4.0\n\n"
-            "─────────────────────────────\n\n"
-            "🎸  BORN TO LOSE — LIVE TO WIN  🤘"
-        )
-        tk.Label(parent, text=info, fg="#cccccc", bg="#1a1a1a",
-                 font=("Monospace", 8), justify="left").pack(padx=16, pady=2)
-        lnk = tk.Label(parent, text="🌐 www.tuxhs.de",
+            tk.Label(inner, image=self._mascot_img, bg="#1a1a1a").pack(pady=(10, 4))
+        tk.Label(inner, text="TUXPLAYER  Guitar  Tuner",
+                 fg="#00ff00", bg="#1a1a1a",
+                 font=("Arial", 14, "bold")).pack(pady=(0, 2))
+        tk.Label(inner, text="Version 7.0.0  ·  2026-03-28  ·  MIT License",
+                 fg="#555555", bg="#1a1a1a", font=("Arial", 9)).pack()
+
+        tk.Frame(inner, bg="#333333", height=1).pack(fill="x", padx=18, pady=10)
+
+        # ── Autor-Info ────────────────────────────────────────────────────────
+        row("👤  Heiko Schäfer  (TUXPLAYER)",  fg="#ffffff", font=("Arial", 11, "bold"), pady=3)
+        row("🌐  www.tuxhs.de",                fg="#00bcd4", font=("Arial", 10))
+        row("✉   contact@tuxhs.de",            fg="#aaaaaa", font=("Arial", 10))
+        row("📍  Kirchentellinsfurt, DE",       fg="#aaaaaa", font=("Arial", 10))
+
+        lnk = tk.Label(inner, text="🌐  www.tuxhs.de  — klicken zum Öffnen",
                        fg="#00bcd4", bg="#1a1a1a",
-                       font=("Arial", 9, "underline"), cursor="hand2")
-        lnk.pack(pady=(6, 2))
+                       font=("Arial", 10, "underline"), cursor="hand2")
+        lnk.pack(anchor="w", padx=18, pady=(6, 2))
         lnk.bind("<Button-1>", lambda e: webbrowser.open("https://www.tuxhs.de"))
 
-        # ── Spendenbuttons ────────────────────────────────────────────────────
-        tk.Label(parent, text="─────────────────────────────",
-                 fg="#333333", bg="#1a1a1a", font=("Monospace", 8)).pack(pady=(8, 4))
-        tk.Label(parent, text="☕  Gefällt dir der Tuner? Spendiere einen Kaffee!",
-                 fg="#aaaaaa", bg="#1a1a1a", font=("Arial", 8)).pack()
+        tk.Frame(inner, bg="#333333", height=1).pack(fill="x", padx=18, pady=10)
 
-        btn_frame = tk.Frame(parent, bg="#1a1a1a")
-        btn_frame.pack(pady=6)
+        # ── Über ─────────────────────────────────────────────────────────────
+        row("Über dieses Programm", fg="#00ff00", font=("Arial", 11, "bold"), pady=(2,4))
+        row("Linux-nativer Gitarrenstimmer mit automatischer",  font=("Arial", 10))
+        row("Saiten-Erkennung, HPS-Pitch-Analyse und analogem",  font=("Arial", 10))
+        row("Zifferblatt — kein Knopf drücken nötig.",           font=("Arial", 10))
+        row("Open Source · läuft auf KDE / PipeWire / Arch.",    font=("Arial", 10), pady=(1,6))
+        row('🎸  "BORN TO LOSE — LIVE TO WIN"  🤘',
+            fg="#ff6600", font=("Arial", 10, "bold"), pady=4)
 
-        bmac = tk.Button(btn_frame, text="☕  Buy Me a Coffee",
-                         bg="#FFDD00", fg="#000000",
-                         font=("Arial", 9, "bold"), relief="flat",
-                         padx=10, pady=5, cursor="hand2",
-                         command=lambda: webbrowser.open(
-                             "https://buymeacoffee.com/schaefer.heiko"))
-        bmac.grid(row=0, column=0, padx=6)
+        tk.Frame(inner, bg="#333333", height=1).pack(fill="x", padx=18, pady=10)
 
-        paypal = tk.Button(btn_frame, text="💸  PayPal Spende",
-                           bg="#003087", fg="#ffffff",
-                           font=("Arial", 9, "bold"), relief="flat",
-                           padx=10, pady=5, cursor="hand2",
-                           command=lambda: webbrowser.open(
-                               "https://paypal.me/tuxplayer"))
-        paypal.grid(row=0, column=1, padx=6)
+        # ── Spenden ───────────────────────────────────────────────────────────
+        tk.Label(inner, text="Gefällt dir der Tuner?",
+                 fg="#ffffff", bg="#1a1a1a",
+                 font=("Arial", 12, "bold")).pack(pady=(0, 2))
+        tk.Label(inner,
+                 text="Spendiere einen Kaffee oder schick eine kleine\n"
+                      "PayPal-Zahlung — das hilft mir sehr! Danke! ❤️",
+                 fg="#aaaaaa", bg="#1a1a1a",
+                 font=("Arial", 10), justify="center").pack(pady=(0, 10))
+
+        # Buy Me a Coffee
+        tk.Button(inner,
+                  text="  ☕   Buy Me a Coffee",
+                  bg="#FFDD00", fg="#000000",
+                  font=("Arial", 12, "bold"),
+                  relief="flat", cursor="hand2",
+                  padx=20, pady=10,
+                  command=lambda: webbrowser.open(
+                      "https://buymeacoffee.com/schaefer.heiko")
+                  ).pack(fill="x", padx=24, pady=(0, 8))
+
+        # PayPal
+        tk.Button(inner,
+                  text="  💳   PayPal · paypal.me/tuxplayer",
+                  bg="#009CDE", fg="#ffffff",
+                  font=("Arial", 12, "bold"),
+                  relief="flat", cursor="hand2",
+                  padx=20, pady=10,
+                  command=lambda: webbrowser.open(
+                      "https://paypal.me/tuxplayer")
+                  ).pack(fill="x", padx=24, pady=(0, 16))
 
     # ── Footer ────────────────────────────────────────────────────────────────
     def _build_footer(self):
