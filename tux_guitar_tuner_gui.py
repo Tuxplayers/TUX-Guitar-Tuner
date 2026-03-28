@@ -67,6 +67,7 @@ class TuxTunerGUI:
         self._lock       = threading.Lock()
         self._stream     = None
         self._sample_rate = 44100  # wird beim Stream-Start auf Gerät-Rate gesetzt
+        self._n_channels  = 1
         self._active_str = None    # (num, note, hz)
         self._needle_id  = None
         self._str_btns   = []
@@ -405,18 +406,20 @@ class TuxTunerGUI:
         if not SD_AVAILABLE:
             return
         try:
-            # Native Sample-Rate des Geräts abfragen
+            # Native Sample-Rate und Kanalanzahl des Geräts abfragen
             dev_info = sd.query_devices(self._device_idx)
             self._sample_rate = int(dev_info["default_samplerate"])
+            n_ch = min(int(dev_info["max_input_channels"]), 36)
+            self._n_channels = n_ch
             self._stream = sd.InputStream(
                 device=self._device_idx,
                 samplerate=self._sample_rate,
-                channels=1, dtype="float32",
+                channels=n_ch, dtype="float32",
                 blocksize=BUFFER_SIZE, callback=self._audio_cb
             )
             self._stream.start()
             self.status.config(
-                text=f"● {dev_info['name'][:25]}  ({self._sample_rate} Hz)",
+                text=f"● {dev_info['name'][:22]}  ({self._sample_rate} Hz, {n_ch}ch)",
                 fg="#00ff00"
             )
         except Exception as e:
@@ -424,7 +427,10 @@ class TuxTunerGUI:
 
     def _audio_cb(self, indata, frames, time, status):
         with self._lock:
-            self._audio_buf = indata[:, 0].copy()
+            # Kanal mit der höchsten Energie automatisch wählen
+            rms_per_ch = np.sqrt(np.mean(indata ** 2, axis=0))
+            best = int(np.argmax(rms_per_ch))
+            self._audio_buf = indata[:, best].copy()
 
     # ── Pitch-Erkennung (FFT) ─────────────────────────────────────────────────
     def _detect_hz(self):
