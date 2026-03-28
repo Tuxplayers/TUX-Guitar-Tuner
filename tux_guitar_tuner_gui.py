@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.7.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.8.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -87,6 +87,7 @@ class TuxTunerGUI:
         self._intune_frames   = 0
         self._last_beep_time  = 0.0
         self._note_peak_rms   = 0.0   # Peak-RMS seit Notenbeginn
+        self._blocks_recv     = 0     # Empfangene Blöcke seit Stream-Start
         self._needle_id       = None
         self._str_btns    = []
         self._ref_wgts    = []
@@ -225,7 +226,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.7.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.8.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -396,7 +397,8 @@ class TuxTunerGUI:
             self._sample_rate = int(dev_info["default_samplerate"])
             # Nur 2 Kanäle öffnen: sauber im PipeWire-Graph, kein Kabelwald
             self._n_ch = min(int(dev_info["max_input_channels"]), 2)
-            self._ring = np.zeros(BLOCK * HISTORY, dtype="float32")
+            self._ring        = np.zeros(BLOCK * HISTORY, dtype="float32")
+            self._blocks_recv = 0
             self._stream_in = sd.InputStream(
                 device=dev_idx,
                 samplerate=self._sample_rate,
@@ -429,11 +431,15 @@ class TuxTunerGUI:
         with self._lock:
             self._ring = np.roll(self._ring, -len(mono))
             self._ring[-len(mono):] = mono
+            self._blocks_recv += 1
 
     # ── Pitch-Erkennung (HPS — Harmonic Product Spectrum) ────────────────────
     def _detect_hz(self):
         with self._lock:
-            data = self._ring.copy()
+            # Dynamisches Fenster: nur bereits empfangene Samples analysieren.
+            # Ab Block 2 (~85 ms) reagiert der Tuner — kein 0.7s Warmup mehr.
+            n_samples = max(min(self._blocks_recv, HISTORY) * BLOCK, BLOCK * 2)
+            data = self._ring[-n_samples:].copy()
         rms = float(np.sqrt(np.mean(data ** 2)))
         if rms < SILENCE_THR:
             return None, rms
