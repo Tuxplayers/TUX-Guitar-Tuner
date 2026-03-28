@@ -34,7 +34,7 @@ except ImportError:
 
 BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
 BUFFER_SIZE  = 8192    # Samples für FFT (mehr = bessere Hz-Auflösung)
-SILENCE_THR  = 0.0005  # RMS-Schwellwert
+SILENCE_THR  = 0.00008  # RMS-Schwellwert (knapp über Grundrauschen 0.00001)
 
 # ── Tuning data ───────────────────────────────────────────────────────────────
 TUNINGS = [
@@ -312,6 +312,19 @@ class TuxTunerGUI:
                                         font=("Arial", 14, "bold")))
         self._lbl_result.pack(pady=(4, 0))
 
+        # Live-Pegel-Balken
+        vu_frame = reg(tk.Frame(self._right, bg="#0d0d0d"))
+        vu_frame.pack(fill="x", padx=24, pady=(8, 2))
+        reg(tk.Label(vu_frame, text="Signal:", fg="#444444", bg="#0d0d0d",
+                     font=("Arial", 7))).pack(side="left")
+        self._vu_cv = reg(tk.Canvas(vu_frame, width=260, height=10,
+                                    bg="#111111", highlightthickness=0))
+        self._vu_cv.pack(side="left", padx=(6, 0))
+        self._vu_bar = self._vu_cv.create_rectangle(0, 0, 0, 10, fill="#333333", outline="")
+        self._lbl_rms = reg(tk.Label(self._right, text="",
+                                     fg="#333333", bg="#0d0d0d", font=("Arial", 7)))
+        self._lbl_rms.pack()
+
         self._panel_ok = True
 
     # ── Zifferblatt ───────────────────────────────────────────────────────────
@@ -452,12 +465,34 @@ class TuxTunerGUI:
         freqs  = np.fft.rfftfreq(n_fft, 1.0 / self._sample_rate)
         mask   = (freqs >= 65) & (freqs <= 400)
         mag_g  = np.where(mask, mag, 0.0)
-        if mag_g.max() < 0.1:
+        if mag_g.max() < 0.001:
             return None
         return float(freqs[np.argmax(mag_g)])
 
+    def _update_vu(self):
+        """Pegel-Balken immer aktuell halten."""
+        if not self._panel_ok or not hasattr(self, '_vu_cv'):
+            return
+        if not self._chunks:
+            return
+        data = np.concatenate(list(self._chunks))
+        rms  = float(np.sqrt(np.mean(data ** 2)))
+        # Logarithmisch skalieren: -60 dB … 0 dB → 0 … 260 px
+        if rms > 0:
+            db  = max(-60.0, 20 * math.log10(rms))
+            pct = (db + 60) / 60.0
+        else:
+            pct = 0.0
+        w   = int(pct * 260)
+        col = "#00ff00" if rms > SILENCE_THR else "#333333"
+        self._vu_cv.coords(self._vu_bar, 0, 0, w, 10)
+        self._vu_cv.itemconfig(self._vu_bar, fill=col)
+        self._lbl_rms.config(text=f"RMS {rms:.5f}", fg="#444444")
+
     # ── Meter aktualisieren (Auto-Erkennung) ─────────────────────────────────
     def _update_meter(self):
+        if self._panel_ok:
+            self._update_vu()
         if self._cur_tuning is not None and self._panel_ok:
             hz = self._detect_hz()
             if hz is not None:
