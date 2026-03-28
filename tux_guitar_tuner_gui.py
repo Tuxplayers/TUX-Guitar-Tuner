@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v6.1.0 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v6.2.0 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -34,9 +34,10 @@ except ImportError:
 BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
 BLOCK         = 2048        # Samples pro Callback-Block
 HISTORY       = 16          # Blöcke akkumulieren → ~0.7 s @ 48 kHz
-SILENCE_THR   = 0.001       # RMS-Schwelle für Pitch-Erkennung
-BEEP_MIN_RMS  = 0.003       # Mindest-RMS damit Beep ausgelöst wird
-BEEP_COOLDOWN = 3.0         # Sekunden zwischen zwei Beeps
+SILENCE_THR      = 0.001    # RMS-Schwelle für Pitch-Erkennung
+BEEP_MIN_RMS     = 0.006    # Mindest-RMS für Beep (echtes Gitarrensignal ≥ 0.006)
+BEEP_COOLDOWN    = 3.0      # Sekunden zwischen zwei Beeps
+BEEP_MIN_FRAMES  = 5        # Frames konstant IN TUNE bevor Beep auslöst (5×80ms=400ms)
 
 # ── Tuning data ───────────────────────────────────────────────────────────────
 TUNINGS = [
@@ -77,11 +78,12 @@ class TuxTunerGUI:
         self._beep_pos    = 0
 
         # GUI
-        self._cur_tuning    = None
-        self._auto_str      = None
-        self._was_in_tune   = False
-        self._last_beep_time = 0.0
-        self._needle_id     = None
+        self._cur_tuning      = None
+        self._auto_str        = None
+        self._was_in_tune     = False
+        self._intune_frames   = 0
+        self._last_beep_time  = 0.0
+        self._needle_id       = None
         self._str_btns    = []
         self._ref_wgts    = []
         self._panel_ok    = False
@@ -219,7 +221,7 @@ class TuxTunerGUI:
             tk.Label(parent, image=self._mascot_img, bg="#1a1a1a").pack(pady=(12, 4))
         tk.Label(parent, text="TUXPLAYER Guitar Tuning Guide",
                  fg="#00ff00", bg="#1a1a1a", font=("Arial", 11, "bold")).pack()
-        tk.Label(parent, text="Version 6.1.0  |  2026-03-28",
+        tk.Label(parent, text="Version 6.2.0  |  2026-03-28",
                  fg="#555555", bg="#1a1a1a", font=("Arial", 8)).pack(pady=(2, 10))
         info = (
             "👤  Autor      Heiko Schäfer (TUXPLAYER)\n"
@@ -358,9 +360,10 @@ class TuxTunerGUI:
 
     # ── Tuning wählen ─────────────────────────────────────────────────────────
     def _select_tuning(self, name, strings):
-        self._cur_tuning  = strings
-        self._auto_str    = None
-        self._was_in_tune = False
+        self._cur_tuning    = strings
+        self._auto_str      = None
+        self._was_in_tune   = False
+        self._intune_frames = 0
         self._build_panel(name, strings)
         self.status.config(text=f"● {name} — Saite spielen!", fg="#00ff00")
 
@@ -501,7 +504,8 @@ class TuxTunerGUI:
                 )
                 if abs(cents) <= 8:
                     self._lbl_result.config(text="✔  IN TUNE", fg="#00ff00")
-                    if not self._was_in_tune:
+                    self._intune_frames += 1
+                    if not self._was_in_tune and self._intune_frames >= BEEP_MIN_FRAMES:
                         now = time.time()
                         if (rms >= BEEP_MIN_RMS and
                                 now - self._last_beep_time >= BEEP_COOLDOWN):
@@ -516,10 +520,12 @@ class TuxTunerGUI:
                         text="♯♯  STARK ZU HOCH" if cents > 0 else "♭♭  STARK ZU TIEF",
                         fg="#ff4444")
                 if abs(cents) > 8:
-                    self._was_in_tune = False
+                    self._was_in_tune   = False
+                    self._intune_frames = 0
                 self._draw_needle(cents)
             else:
-                self._was_in_tune = False
+                self._was_in_tune   = False
+                self._intune_frames = 0
                 self._lbl_hz.config(text="Saite spielen…", fg="#555555")
                 self._lbl_result.config(text="", fg="#555555")
                 self._draw_needle(None)
