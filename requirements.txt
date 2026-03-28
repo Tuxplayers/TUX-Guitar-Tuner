@@ -1,0 +1,6 @@
+# TUX GUITAR TUNER — Python-Abhängigkeiten
+# Installation: pip install -r requirements.txt
+
+numpy>=1.24
+sounddevice>=0.4.6
+Pillow>=9.0        # optional — für Logo/Mascot-Bilder
