@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v7.0.1 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v7.0.2 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -277,14 +277,27 @@ class TuxTunerGUI:
 
         tk.Frame(inner, bg="#333333", height=1).pack(fill="x", padx=18, pady=10)
 
-        # ── Über ─────────────────────────────────────────────────────────────
-        row("Über dieses Programm", fg="#00ff00", font=("Arial", 11, "bold"), pady=(2,4))
-        row("Linux-nativer Gitarrenstimmer mit automatischer",  font=("Arial", 10))
-        row("Saiten-Erkennung, HPS-Pitch-Analyse und analogem",  font=("Arial", 10))
-        row("Zifferblatt — kein Knopf drücken nötig.",           font=("Arial", 10))
-        row("Open Source · läuft auf KDE / PipeWire / Arch.",    font=("Arial", 10), pady=(1,6))
+        # ── Über Heiko ───────────────────────────────────────────────────────
+        row("Über Heiko Schäfer", fg="#00ff00", font=("Arial", 11, "bold"), pady=(2,6))
+
+        bio = (
+            "Ich bin Heiko Schäfer – leidenschaftlicher Linux-Nutzer,\n"
+            "Open-Source-Enthusiast und jemand, der gerne anpackt,\n"
+            "wo andere nur fragen.\n\n"
+            "Was mich antreibt? Freiheit. Kontrolle. Transparenz.\n"
+            "Linux gibt mir die Werkzeuge, meine digitale Umgebung\n"
+            "selbst zu gestalten – statt mich bevormunden zu lassen.\n\n"
+            "Mein Wissen teile ich offen: in Foren, auf Blogs und\n"
+            "direkt im Code. Denn Wissen vermehrt sich, wenn man es teilt.\n\n"
+            "Wer mit mir arbeitet, bekommt jemanden, der tief reingeht,\n"
+            "mitdenkt und dranbleibt."
+        )
+        tk.Label(inner, text=bio, fg="#cccccc", bg="#1a1a1a",
+                 font=("Arial", 10), justify="left",
+                 wraplength=370).pack(anchor="w", padx=18, pady=(0, 8))
+
         row('🎸  "BORN TO LOSE — LIVE TO WIN"  🤘',
-            fg="#ff6600", font=("Arial", 10, "bold"), pady=4)
+            fg="#ff6600", font=("Arial", 11, "bold"), pady=6)
 
         tk.Frame(inner, bg="#333333", height=1).pack(fill="x", padx=18, pady=10)
 
