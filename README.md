@@ -80,13 +80,6 @@ sudo pacman -S python-numpy python-sounddevice python-pillow
 
 ---
 
-## Getestete Hardware
-
-- **PreSonus Studio 1824c Pro** (48000 Hz, 36 Kanäle)
-- **Ibanez SRT320**
-- **Gibson Explorer TUXEO (1984)**
-
----
 
 ## Autor
 
