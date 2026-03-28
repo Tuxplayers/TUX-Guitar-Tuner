@@ -2,7 +2,7 @@
 # -----------------------------------------------------------------------------
 # USER   : Heiko Schäfer (TUXPLAYER)
 # DATE   : 2026-03-28
-# DESC   : TUX GUITAR TUNER GUI v7.0.2 - ALSA/PipeWire Edition
+# DESC   : TUX GUITAR TUNER GUI v7.0.3 - ALSA/PipeWire Edition
 # PURPOSE: Gitarrenstimmer — Mikrofon-Tuner via sounddevice (ALSA/PipeWire).
 #          HPS-Grundton-Erkennung · Analoges Zifferblatt · Beep bei IN TUNE.
 # Web    : https://www.tuxhs.de
@@ -295,9 +295,6 @@ class TuxTunerGUI:
         tk.Label(inner, text=bio, fg="#cccccc", bg="#1a1a1a",
                  font=("Arial", 10), justify="left",
                  wraplength=370).pack(anchor="w", padx=18, pady=(0, 8))
-
-        row('🎸  "BORN TO LOSE — LIVE TO WIN"  🤘',
-            fg="#ff6600", font=("Arial", 11, "bold"), pady=6)
 
         tk.Frame(inner, bg="#333333", height=1).pack(fill="x", padx=18, pady=10)
 
