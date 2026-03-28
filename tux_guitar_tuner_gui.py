@@ -53,19 +53,23 @@ class TuxTunerGUI:
         self.root.configure(bg="#1a1a1a")
         self.root.resizable(False, False)
 
+        self._lingot_proc = None   # Lingot-Prozess merken
         self._load_images()
         # Footer zuerst packen (side=bottom), damit Notebook ihn nicht verdrängt
         self._build_footer()
         self._build_header()
         self._build_notebook()
 
-        # Hauptfenster: rechts auf dem Bildschirm positionieren
+        # Fensterpositionierung: Hauptfenster ganz rechts, Referenz daneben links davon.
+        # Linke Bildschirmhälfte bleibt frei für Lingot.
         self.root.update_idletasks()
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self._sw, self._sh = sw, sh
         win_w, win_h = 520, 640
-        self.root.geometry(f"{win_w}x{win_h}+{sw - win_w - 20}+{(sh - win_h) // 2}")
+        win_y = (sh - win_h) // 2
+        # Hauptfenster: ganz rechts
+        self.root.geometry(f"{win_w}x{win_h}+{sw - win_w - 10}+{win_y}")
 
         # Ctrl+C im Terminal sauber abfangen
         signal.signal(signal.SIGINT, lambda *a: self._quit())
@@ -233,13 +237,12 @@ class TuxTunerGUI:
         ref.resizable(False, False)
         ref.attributes("-topmost", True)
 
-        # Position: direkt rechts neben dem Hauptfenster
+        # Referenz: links neben dem Hauptfenster (beide zusammen rechts auf dem Screen)
         self.root.update_idletasks()
         main_x = self.root.winfo_x()
         main_y = self.root.winfo_y()
-        main_w = self.root.winfo_width()
         w, h   = 520, 640
-        ref.geometry(f"{w}x{h}+{main_x + main_w + 8}+{main_y}")
+        ref.geometry(f"{w}x{h}+{main_x - w - 8}+{main_y}")
 
         tk.Label(ref, text=f"🎸  {name}",
                  fg="#00ff00", bg="#0d0d0d",
@@ -283,18 +286,19 @@ class TuxTunerGUI:
         self.status.config(text="● Lingot wird gestartet…", fg="#ffaa00")
         self.root.update()
         try:
-            subprocess.Popen(["lingot"],
-                             stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+            # Lingot nur starten wenn noch nicht offen
+            lingot_läuft = (
+                self._lingot_proc is not None and
+                self._lingot_proc.poll() is None
+            )
+            if not lingot_läuft:
+                self._lingot_proc = subprocess.Popen(
+                    ["lingot"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL
+                )
             self.status.config(text=f"● Lingot aktiv — {name}", fg="#00ff00")
             self._show_reference(name, strings)
-            # Lingot nach links schieben (xdotool, nach 1.5s wenn Fenster offen ist)
-            main_y = self.root.winfo_y()
-            subprocess.Popen(
-                ["bash", "-c",
-                 f"sleep 1.5 && xdotool search --name 'lingot' windowmove 20 {main_y}"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
         except FileNotFoundError:
             self.status.config(text="● Lingot nicht gefunden", fg="#ff4444")
             messagebox.showerror(
